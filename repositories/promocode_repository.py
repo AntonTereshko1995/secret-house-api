@@ -32,6 +32,7 @@ def _to_promo_read(p: PromocodeBase) -> PromoAdminRead:
         applicableTariffs=applicable,
         isActive=p.is_active,
         createdAt=p.created_at,
+        assignedContact=p.assigned_contact,
     )
 
 
@@ -121,6 +122,7 @@ class PromocodeRepository(BaseRepository):
             discount_percentage=data.discountPercentage,
             applicable_tariffs=data.applicableTariffs,
             is_active=data.isActive,
+            assigned_contact=data.assignedContact,
         )
         self.session.add(promo)
         await self.session.commit()
@@ -138,6 +140,17 @@ class PromocodeRepository(BaseRepository):
         promo.discount_percentage = data.discountPercentage
         promo.applicable_tariffs = data.applicableTariffs
         promo.is_active = data.isActive
+        promo.assigned_contact = data.assignedContact
         await self.session.commit()
         await self.session.refresh(promo)
         return promo
+
+    async def get_by_contact(self, contact: str) -> list[PromocodeBase]:
+        """Return active personal promos assigned to this contact."""
+        result = await self.session.scalars(
+            select(PromocodeBase).where(
+                PromocodeBase.assigned_contact == contact.strip(),
+                PromocodeBase.is_active == True,  # noqa: E712
+            )
+        )
+        return list(result.all())

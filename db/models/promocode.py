@@ -19,6 +19,8 @@ class PromocodeBase(Base):
     applicable_tariffs: Mapped[str | None] = mapped_column(JSON, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    # null = public promo; set to user.contact to make it personal (discovery only)
+    assigned_contact: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
 
     def __repr__(self) -> str:
         return (
