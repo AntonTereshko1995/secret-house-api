@@ -1,0 +1,2 @@
+ALTER TABLE promocode
+  ADD COLUMN IF NOT EXISTS assigned_contact TEXT DEFAULT NULL;

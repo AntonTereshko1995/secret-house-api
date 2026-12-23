@@ -30,6 +30,7 @@ class PromoAdminRead(BaseModel):
     applicableTariffs: Optional[list[int]]  # None = all tariffs
     isActive: bool
     createdAt: datetime
+    assignedContact: Optional[str] = None
 
 
 class PromoCreateRequest(BaseModel):
@@ -42,6 +43,7 @@ class PromoCreateRequest(BaseModel):
     discountPercentage: float
     applicableTariffs: Optional[list[int]] = None
     isActive: bool = True
+    assignedContact: Optional[str] = None
 
     @field_validator("name")
     @classmethod
@@ -50,6 +52,16 @@ class PromoCreateRequest(BaseModel):
         if not cleaned:
             raise ValueError("Имя промокода не может быть пустым")
         return cleaned
+
+    @field_validator("assignedContact", mode="before")
+    @classmethod
+    def normalize_contact(cls, v: object) -> object:
+        if v is None or v == "":
+            return None
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            return cleaned if cleaned else None
+        return v
 
     @field_validator("promocodeType")
     @classmethod
