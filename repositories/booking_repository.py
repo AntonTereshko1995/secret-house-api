@@ -22,7 +22,9 @@ from repositories.promocode_repository import (
 from repositories.user_repository import UserRepository, normalize_contact
 from services.booking_rules import (
     ADVANCE_BLOCKED_MESSAGE,
+    WORK_WEEKDAYS_MESSAGE,
     is_advance_booking_blocked,
+    is_work_tariff_day_blocked,
 )
 from services.review_eligibility import (
     review_eligibility,
@@ -330,11 +332,13 @@ class BookingRepository(BaseRepository):
         return overlap is None
 
     async def assert_guest_may_book(self, tariff: Tariff, check_in: date) -> None:
-        """Raise ValueError if the tariff date rule forbids this guest booking.
+        """Raise ValueError if a tariff date rule forbids this guest booking.
 
-        Admin methods must not call it: admins may override the rule. The switch
-        is read only when the rule would apply.
+        Admin methods must not call it: admins may override the rules. The switch
+        (12-hour rule only) is read only when that rule would apply.
         """
+        if is_work_tariff_day_blocked(tariff, check_in):
+            raise ValueError(WORK_WEEKDAYS_MESSAGE)
         if (
             is_advance_booking_blocked(tariff, check_in, today_minsk())
             and await PricingRepository(self.session).is_weekend_12h_rule_active()

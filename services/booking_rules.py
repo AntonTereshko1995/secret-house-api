@@ -16,6 +16,19 @@ ADVANCE_BLOCKED_MESSAGE = (
     "Выберите другую дату или другой тариф."
 )
 
+WORK_TARIFFS = frozenset({Tariff.WORKER, Tariff.INCOGNITA_WORKER})
+WORK_WEEKDAYS = frozenset({0, 1, 2, 3})  # date.weekday(): 0 = Monday … 3 = Thursday
+
+WORK_WEEKDAYS_MESSAGE = (
+    "Рабочий тариф доступен только в будние дни: заезд с понедельника по четверг. "
+    "Выберите другую дату или другой тариф."
+)
+
+
+def is_work_tariff_day_blocked(tariff: Tariff, check_in: date) -> bool:
+    """Return True if a work tariff cannot start on this day of the week."""
+    return tariff in WORK_TARIFFS and check_in.weekday() not in WORK_WEEKDAYS
+
 
 def is_advance_booking_blocked(tariff: Tariff, check_in: date, today: date) -> bool:
     """Return True if a guest may not book ``tariff`` for ``check_in`` yet.

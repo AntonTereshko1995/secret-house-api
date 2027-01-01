@@ -18,7 +18,9 @@ from repositories.pricing_repository import PricingRepository  # noqa: E402
 from schemas.pricing import PricingSettingsUpdateRequest  # noqa: E402
 from services.booking_rules import (  # noqa: E402
     ADVANCE_BLOCKED_MESSAGE,
+    WORK_WEEKDAYS_MESSAGE,
     is_advance_booking_blocked,
+    is_work_tariff_day_blocked,
 )
 
 THU, FRI, SAT = (date(2027, 1, d) for d in (7, 8, 9))
@@ -49,6 +51,19 @@ class RuleTest(unittest.TestCase):
         for tariff in set(Tariff) - {Tariff.HOURS_12}:
             self.assertFalse(is_advance_booking_blocked(tariff, SAT, THU), tariff)
 
+    def test_work_tariffs_start_from_monday_to_thursday_only(self):
+        for tariff in (Tariff.WORKER, Tariff.INCOGNITA_WORKER):
+            for day, blocked in (
+                (8, True), (9, True), (10, True),  # Friday..Sunday
+                (11, False), (12, False), (13, False), (14, False),
+            ):
+                check_in = date(2027, 1, day)
+                self.assertIs(is_work_tariff_day_blocked(tariff, check_in), blocked)
+
+    def test_work_rule_does_not_affect_other_tariffs(self):
+        for tariff in set(Tariff) - {Tariff.WORKER, Tariff.INCOGNITA_WORKER}:
+            self.assertFalse(is_work_tariff_day_blocked(tariff, SAT), tariff)
+
 
 class CreateBookingTest(unittest.TestCase):
     def setUp(self):
@@ -77,6 +92,13 @@ class CreateBookingTest(unittest.TestCase):
         response = self._post("12h-standard", THU)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], ADVANCE_BLOCKED_MESSAGE)
+
+    def test_work_tariffs_are_blocked_on_saturday_whatever_the_switch(self):
+        for tariff in ("work-standard", "incognito-work"):
+            for today, active in ((THU, True), (SAT, True), (THU, False)):
+                response = self._post(tariff, today, active)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json()["detail"], WORK_WEEKDAYS_MESSAGE)
 
     def test_allowed_cases_reach_the_availability_check(self):
         for tariff, today, active in (
@@ -123,6 +145,35 @@ class ManageBookingTest(unittest.IsolatedAsyncioTestCase):
             await self.repo.reschedule_booking(
                 1, datetime(2027, 1, 9, 14), datetime(2027, 1, 10, 2), 250
             )
+
+    async def test_guest_cannot_move_a_work_tariff_to_the_weekend(self):
+        booking = self._booking(Tariff.DAY, datetime(2027, 1, 9, 14))
+        with self.assertRaisesRegex(ValueError, "Рабочий"):
+            await self.repo.update_tariff(1, "work-standard", 180)
+        self.assertEqual(booking.tariff, Tariff.DAY)
+
+        booking = self._booking(Tariff.WORKER, datetime(2027, 1, 11, 11))
+        with self.assertRaisesRegex(ValueError, "Рабочий"):
+            await self.repo.reschedule_booking(
+                1, datetime(2027, 1, 9, 11), datetime(2027, 1, 9, 20), 180
+            )
+        self.assertEqual(booking.start_date, datetime(2027, 1, 11, 11))
+
+    async def test_guest_may_move_a_work_tariff_to_a_weekday(self):
+        booking = self._booking(Tariff.WORKER, datetime(2027, 1, 11, 11))
+        await self.repo.reschedule_booking(
+            1, datetime(2027, 1, 12, 11), datetime(2027, 1, 12, 20), 180
+        )
+        self.assertEqual(booking.start_date, datetime(2027, 1, 12, 11))
+
+    async def test_admin_can_put_a_work_tariff_on_the_weekend(self):
+        booking = self._booking(Tariff.DAY, datetime(2027, 1, 9, 11))
+        await self.repo.admin_update_tariff(1, "work-standard", 180)
+        self.assertEqual(booking.tariff, Tariff.WORKER)
+        await self.repo.admin_reschedule_booking(
+            1, datetime(2027, 1, 16, 11), datetime(2027, 1, 16, 20), 180
+        )
+        self.assertEqual(booking.start_date, datetime(2027, 1, 16, 11))
 
     async def test_guest_changes_pass_when_the_rule_is_off(self):
         self.switch.return_value = False
