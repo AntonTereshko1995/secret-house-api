@@ -10,15 +10,12 @@ from repositories.base import BaseRepository
 from repositories.user_repository import normalize_contact
 from schemas.booking import TARIFF_ID_TO_INT
 from schemas.promocode import PromoAdminRead, PromoCreateRequest
+from services.promo_rules import is_personal, personal_promo_refusal
 from services.review_eligibility import today_minsk
 
 PROMOCODE_TYPE_BOOKING_DATES = 1
 PROMOCODE_TYPE_USAGE_PERIOD = 2
 
-PERSONAL_PROMO_MESSAGE = (
-    "Этот промокод именной: он действует только для контакта, "
-    "с которого оставлен отзыв"
-)
 PROMO_USED_MESSAGE = "Промокод уже использован"
 
 
@@ -82,15 +79,12 @@ class PromocodeRepository(BaseRepository):
         if not promo:
             return (False, "Промокод не найден", 0.0, None, False)
 
-        is_personal = promo.user_id is not None
-
-        # Personal (review reward) codes are bound to the reviewer's user.
-        if is_personal:
-            if contact is not None and contact.strip():
-                user_contact = promo.user.contact if promo.user else None
-                if normalize_contact(user_contact) != normalize_contact(contact):
-                    return (False, PERSONAL_PROMO_MESSAGE, 0.0, None, False)
-            # Contact not provided: still valid by the other rules, flagged personal.
+        # Contact not provided: still valid by the other rules, flagged personal.
+        if contact is not None and contact.strip():
+            owner_contact = promo.user.contact if promo.user else None
+            refusal = personal_promo_refusal(promo, owner_contact, contact)
+            if refusal:
+                return (False, refusal, 0.0, None, False)
 
         today = today_minsk()
         tariff_int = TARIFF_ID_TO_INT.get(tariff_str)
@@ -127,7 +121,7 @@ class PromocodeRepository(BaseRepository):
                     False,
                 )
 
-        return (True, "Промокод применён!", promo.discount_percentage, promo.id, is_personal)
+        return (True, "Промокод применён!", promo.discount_percentage, promo.id, is_personal(promo))
 
     async def get_by_name(self, name: str) -> PromocodeBase | None:
         return await self.session.scalar(
