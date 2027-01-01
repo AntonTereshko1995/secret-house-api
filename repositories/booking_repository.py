@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Sequence
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -10,10 +10,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from db.models.booking import BookingBase
 from db.models.gift import GiftBase
+from db.models.promocode import PromocodeBase
 from db.models.tariff import Tariff
 from db.models.user import UserBase
 from repositories.base import BaseRepository
-from repositories.user_repository import UserRepository
+from repositories.promocode_repository import (
+    PromocodeAlreadyUsedError,
+    PromocodePersonalError,
+)
+from repositories.user_repository import UserRepository, normalize_contact
+from services.review_eligibility import (
+    review_eligibility,
+    reward_promo_status,
+    today_minsk,
+)
 from schemas.admin import (
     AdminBookingDetailResponse,
     AdminStatsDow,
@@ -48,9 +58,12 @@ def _to_minsk_naive(dt: datetime) -> datetime:
     return dt.replace(tzinfo=None)
 
 
-def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
+def _to_booking_detail(
+    b: BookingBase, reward_promo: PromocodeBase | None = None
+) -> BookingDetailResponse:
     """Map ORM model to API response DTO."""
     now_naive = datetime.now()
+    today = today_minsk()
     tariff_str = TARIFF_INT_TO_STR.get(b.tariff.value, "12h-standard")
 
     wine_list = (
@@ -72,6 +85,17 @@ def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
     can_reschedule = can_modify and not b.is_date_changed
     can_cancel = is_future and not_closed
     can_pay = not b.is_prepaymented and not_closed
+
+    can_review, deadline = review_eligibility(b, today)
+    review_deadline = (
+        deadline if (not b.is_canceled and b.is_prepaymented) else None
+    )
+
+    reward_status: str | None = None
+    reward_valid_until: date | None = None
+    if reward_promo is not None:
+        reward_valid_until = reward_promo.date_to
+        reward_status = reward_promo_status(reward_promo, today)
 
     return BookingDetailResponse(
         bookingId=b.id,
@@ -100,6 +124,12 @@ def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
         canCancel=can_cancel,
         canPay=can_pay,
         bedroomType=bedroom_type,
+        feedbackSubmitted=b.feedback_submitted,
+        rewardPromoCode=b.reward_promo_code.upper() if b.reward_promo_code else None,
+        canReview=can_review,
+        reviewDeadline=review_deadline,
+        rewardPromoStatus=reward_status,
+        rewardPromoValidUntil=reward_valid_until,
     )
 
 
@@ -211,7 +241,7 @@ class BookingRepository(BaseRepository):
         result = await self.session.scalars(
             select(BookingBase)
             .join(UserBase, BookingBase.user_id == UserBase.id)
-            .where(UserBase.contact == contact.strip())
+            .where(func.lower(UserBase.contact) == normalize_contact(contact))
             .order_by(BookingBase.start_date.desc())
         )
         return result.all()
@@ -338,7 +368,21 @@ class BookingRepository(BaseRepository):
         )
 
         if data.promocodeId:
+            promo = await self.session.scalar(
+                select(PromocodeBase)
+                .where(PromocodeBase.id == data.promocodeId)
+                .with_for_update()
+            )
+            if not promo or not promo.is_active or promo.used_at is not None:
+                raise PromocodeAlreadyUsedError()
+            if promo.user_id is not None and promo.user_id != user.id:
+                owner = await self.session.get(UserBase, promo.user_id)
+                if normalize_contact(owner.contact) != normalize_contact(data.contact):
+                    raise PromocodePersonalError()
             booking.promocode_id = data.promocodeId
+            if promo.is_single_use:
+                promo.is_active = False
+                promo.used_at = datetime.now(timezone.utc)
 
         if data.giftId:
             booking.gift_id = data.giftId
