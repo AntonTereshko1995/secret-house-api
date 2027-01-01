@@ -19,7 +19,6 @@ from repositories.booking_repository import (
 )
 from repositories.promocode_repository import (
     PROMO_USED_MESSAGE,
-    PERSONAL_PROMO_MESSAGE,
     PromocodeAlreadyUsedError,
     PromocodePersonalError,
     PromocodeRepository,
@@ -184,7 +183,7 @@ async def create_booking(
         _log.warning("booking_create personal promocode rejected: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=PERSONAL_PROMO_MESSAGE,
+            detail=str(exc),
         ) from exc
     except PromocodeAlreadyUsedError as exc:
         _log.warning("booking_create used promocode rejected: %s", exc)

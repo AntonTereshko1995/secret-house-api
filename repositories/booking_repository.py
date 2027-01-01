@@ -26,6 +26,7 @@ from services.booking_rules import (
     is_advance_booking_blocked,
     is_work_tariff_day_blocked,
 )
+from services.promo_rules import personal_promo_refusal
 from services.review_eligibility import (
     review_eligibility,
     reward_promo_status,
@@ -396,10 +397,16 @@ class BookingRepository(BaseRepository):
             )
             if not promo or not promo.is_active or promo.used_at is not None:
                 raise PromocodeAlreadyUsedError()
-            if promo.user_id is not None and promo.user_id != user.id:
-                owner = await self.session.get(UserBase, promo.user_id)
-                if normalize_contact(owner.contact) != normalize_contact(data.contact):
-                    raise PromocodePersonalError()
+            owner = (
+                await self.session.get(UserBase, promo.user_id)
+                if promo.user_id is not None
+                else None
+            )
+            refusal = personal_promo_refusal(
+                promo, owner.contact if owner else None, data.contact
+            )
+            if refusal:
+                raise PromocodePersonalError(refusal)
             booking.promocode_id = data.promocodeId
             if promo.is_single_use:
                 promo.is_active = False
