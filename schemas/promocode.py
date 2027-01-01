@@ -1,13 +1,39 @@
+import re
 from datetime import date, datetime
 from typing import Optional
 
 from pydantic import BaseModel, field_validator, model_validator
 
 
+def _normalize_assigned_contact(raw: str) -> str:
+    """Bring a contact to the form stored in ``user.contact``.
+
+    Accepts the same phone formats as the site (``normalizePhone``) and a
+    Telegram username with or without ``@``. Anything else is refused: a promo
+    with a mistyped contact would silently never be shown to the guest.
+    """
+    cleaned = re.sub(r"[\s\-()]", "", raw).lower()
+
+    digits = cleaned.removeprefix("+")
+    if re.fullmatch(r"375\d{9}", digits):
+        return f"+{digits}"
+    if re.fullmatch(r"80\d{9}", digits):
+        return f"+375{digits[2:]}"
+    if re.fullmatch(r"(29|25|33|44)\d{7}", digits):
+        return f"+375{digits}"
+
+    username = cleaned.removeprefix("@")
+    if re.fullmatch(r"[a-z][a-z0-9_]{4,31}", username):
+        return f"@{username}"
+
+    raise ValueError("Укажите контакт в формате @username или +375XXXXXXXXX")
+
+
 class PromoValidateRequest(BaseModel):
     code: str
     bookingDate: date  # ISO date string "YYYY-MM-DD"
     tariff: str  # frontend tariff ID, e.g. "incognito-daily"
+    contact: Optional[str] = None
 
 
 class PromoValidateResponse(BaseModel):
@@ -16,6 +42,7 @@ class PromoValidateResponse(BaseModel):
     discountPercentage: float
     message: str
     promocodeId: Optional[int] = None
+    isPersonal: bool = False
 
 
 class PromoAdminRead(BaseModel):
@@ -59,8 +86,7 @@ class PromoCreateRequest(BaseModel):
         if v is None or v == "":
             return None
         if isinstance(v, str):
-            cleaned = v.strip().lower()
-            return cleaned if cleaned else None
+            return _normalize_assigned_contact(v) if v.strip() else None
         return v
 
     @field_validator("promocodeType")
