@@ -576,6 +576,7 @@ async def admin_get_pricing(_: AdminAuth, session: DbSession):
         tariffs=[_to_record(r) for r in rows],
         isSaleActive=is_sale_active,
         isSaunaBathTubComboActive=is_combo_active,
+        isWeekend12hRuleActive=await repo.is_weekend_12h_rule_active(),
     )
 
 
@@ -585,13 +586,14 @@ async def admin_update_pricing_settings(
     _: AdminAuth,
     session: DbSession,
 ):
-    """Update global pricing settings (sale mode toggle + combo toggle)."""
+    """Update global pricing settings (sale, combo and weekend 12h rule toggles)."""
     repo = PricingRepository(session)
     await repo.update_settings(body)
     _log.info(
-        "admin_update_pricing_settings sale=%s combo=%s",
+        "admin_update_pricing_settings sale=%s combo=%s weekend_12h_rule=%s",
         body.isSaleActive,
         body.isSaunaBathTubComboActive,
+        body.isWeekend12hRuleActive,
     )
     return PricingUpdateResponse(tariffId="settings", message="Настройки обновлены")
 

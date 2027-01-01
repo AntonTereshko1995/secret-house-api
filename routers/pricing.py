@@ -24,4 +24,5 @@ async def get_pricing(session: DbSession):
         tariffs=[_to_effective_record(r, is_sale_active) for r in rows],
         isSaleActive=is_sale_active,
         isSaunaBathTubComboActive=is_combo_active,
+        isWeekend12hRuleActive=await repo.is_weekend_12h_rule_active(),
     )

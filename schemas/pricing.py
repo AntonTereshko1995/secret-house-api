@@ -50,12 +50,14 @@ class PublicPricingResponse(BaseModel):
     tariffs: list[EffectiveTariffPriceRecord]
     isSaleActive: bool
     isSaunaBathTubComboActive: bool
+    isWeekend12hRuleActive: bool
 
 
 class PricingResponse(BaseModel):
     tariffs: list[TariffPriceRecord]
     isSaleActive: bool
     isSaunaBathTubComboActive: bool
+    isWeekend12hRuleActive: bool
 
 
 class TariffPriceUpdateRequest(BaseModel):
@@ -103,6 +105,8 @@ class TariffPriceUpdateRequest(BaseModel):
 class PricingSettingsUpdateRequest(BaseModel):
     isSaleActive: bool
     isSaunaBathTubComboActive: bool
+    # None (an older web build) leaves the stored value unchanged
+    isWeekend12hRuleActive: bool | None = None
 
 
 class PricingUpdateResponse(BaseModel):

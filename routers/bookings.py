@@ -10,6 +10,7 @@ from sqlalchemy import and_, select
 
 from db.database import get_session
 from db.models.booking import BookingBase
+from db.models.tariff import Tariff
 from dependencies import TelegramDep
 from repositories.booking_repository import (
     BookingRepository,
@@ -154,6 +155,18 @@ async def create_booking(
     telegram: TelegramDep,
 ):
     repo = BookingRepository(session)
+
+    check_in = _to_minsk_naive(body.checkInDate).date()
+    try:
+        await repo.assert_guest_may_book(Tariff(body.tariff_int), check_in)
+    except ValueError as exc:
+        _log.warning(
+            "booking_create rejected by tariff date rule tariff=%s check_in=%s",
+            body.tariff, check_in,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
     if not await repo.is_available(body.checkInDate, body.checkOutDate):
         raise HTTPException(
