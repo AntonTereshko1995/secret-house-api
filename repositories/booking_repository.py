@@ -14,11 +14,16 @@ from db.models.promocode import PromocodeBase
 from db.models.tariff import Tariff
 from db.models.user import UserBase
 from repositories.base import BaseRepository
+from repositories.pricing_repository import PricingRepository
 from repositories.promocode_repository import (
     PromocodeAlreadyUsedError,
     PromocodePersonalError,
 )
 from repositories.user_repository import UserRepository, normalize_contact
+from services.booking_rules import (
+    ADVANCE_BLOCKED_MESSAGE,
+    is_advance_booking_blocked,
+)
 from services.review_eligibility import (
     review_eligibility,
     reward_promo_status,
@@ -324,6 +329,18 @@ class BookingRepository(BaseRepository):
         )
         return overlap is None
 
+    async def assert_guest_may_book(self, tariff: Tariff, check_in: date) -> None:
+        """Raise ValueError if the tariff date rule forbids this guest booking.
+
+        Admin methods must not call it: admins may override the rule. The switch
+        is read only when the rule would apply.
+        """
+        if (
+            is_advance_booking_blocked(tariff, check_in, today_minsk())
+            and await PricingRepository(self.session).is_weekend_12h_rule_active()
+        ):
+            raise ValueError(ADVANCE_BLOCKED_MESSAGE)
+
     # ------------------------------------------------------------------
     # Write — create
     # ------------------------------------------------------------------
@@ -434,8 +451,10 @@ class BookingRepository(BaseRepository):
             raise ValueError("Бронирование не найдено")
         _assert_can_modify(booking)
 
-        tariff_int = TARIFF_ID_TO_INT[tariff_str]
-        booking.tariff = TariffEnum(tariff_int)
+        new_tariff = TariffEnum(TARIFF_ID_TO_INT[tariff_str])
+        if new_tariff != booking.tariff:
+            await self.assert_guest_may_book(new_tariff, booking.start_date.date())
+        booking.tariff = new_tariff
         booking.price = total_price
         await self.session.commit()
         await self.session.refresh(booking)
@@ -494,6 +513,8 @@ class BookingRepository(BaseRepository):
 
         if new_end <= new_start:
             raise ValueError("Дата выезда должна быть позже даты заезда")
+
+        await self.assert_guest_may_book(booking.tariff, new_start.date())
 
         overlap = await self.session.scalar(
             select(BookingBase).where(

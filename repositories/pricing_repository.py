@@ -11,6 +11,8 @@ from schemas.pricing import (
     TariffPriceUpdateRequest,
 )
 
+WEEKEND_12H_RULE_KEY = "is_weekend_12h_rule_active"
+
 TARIFF_IDS = [
     "incognito-daily",
     "incognito-12h",
@@ -379,11 +381,19 @@ class PricingRepository(BaseRepository):
         rows = list((await self.session.scalars(select(PricingSettingsBase))).all())
         return {r.key: r.value for r in rows}
 
+    async def is_weekend_12h_rule_active(self) -> bool:
+        """Whether guests may book 12 hours for Fri/Sat only on the day of arrival."""
+        settings = await self.get_settings()
+        return settings.get(WEEKEND_12H_RULE_KEY, "true") == "true"
+
     async def update_settings(self, data: PricingSettingsUpdateRequest) -> None:
-        for key, value in [
+        values = [
             ("is_sale_active", str(data.isSaleActive).lower()),
             ("is_sauna_bath_tub_combo_active", str(data.isSaunaBathTubComboActive).lower()),
-        ]:
+        ]
+        if data.isWeekend12hRuleActive is not None:
+            values.append((WEEKEND_12H_RULE_KEY, str(data.isWeekend12hRuleActive).lower()))
+        for key, value in values:
             row = await self.session.scalar(
                 select(PricingSettingsBase).where(PricingSettingsBase.key == key)
             )
