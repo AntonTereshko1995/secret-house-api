@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Sequence
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -10,10 +10,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from db.models.booking import BookingBase
 from db.models.gift import GiftBase
+from db.models.promocode import PromocodeBase
 from db.models.tariff import Tariff
 from db.models.user import UserBase
 from repositories.base import BaseRepository
-from repositories.user_repository import UserRepository
+from repositories.pricing_repository import PricingRepository
+from repositories.promocode_repository import (
+    PromocodeAlreadyUsedError,
+    PromocodePersonalError,
+)
+from repositories.user_repository import UserRepository, normalize_contact
+from services.booking_rules import (
+    ADVANCE_BLOCKED_MESSAGE,
+    WORK_WEEKDAYS_MESSAGE,
+    is_advance_booking_blocked,
+    is_work_tariff_day_blocked,
+)
+from services.promo_rules import personal_promo_refusal
+from services.review_eligibility import (
+    review_eligibility,
+    reward_promo_status,
+    today_minsk,
+)
 from schemas.admin import (
     AdminBookingDetailResponse,
     AdminStatsDow,
@@ -48,9 +66,12 @@ def _to_minsk_naive(dt: datetime) -> datetime:
     return dt.replace(tzinfo=None)
 
 
-def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
+def _to_booking_detail(
+    b: BookingBase, reward_promo: PromocodeBase | None = None
+) -> BookingDetailResponse:
     """Map ORM model to API response DTO."""
     now_naive = datetime.now()
+    today = today_minsk()
     tariff_str = TARIFF_INT_TO_STR.get(b.tariff.value, "12h-standard")
 
     wine_list = (
@@ -72,6 +93,17 @@ def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
     can_reschedule = can_modify and not b.is_date_changed
     can_cancel = is_future and not_closed
     can_pay = not b.is_prepaymented and not_closed
+
+    can_review, deadline = review_eligibility(b, today)
+    review_deadline = (
+        deadline if (not b.is_canceled and b.is_prepaymented) else None
+    )
+
+    reward_status: str | None = None
+    reward_valid_until: date | None = None
+    if reward_promo is not None:
+        reward_valid_until = reward_promo.date_to
+        reward_status = reward_promo_status(reward_promo, today)
 
     return BookingDetailResponse(
         bookingId=b.id,
@@ -100,6 +132,12 @@ def _to_booking_detail(b: BookingBase) -> BookingDetailResponse:
         canCancel=can_cancel,
         canPay=can_pay,
         bedroomType=bedroom_type,
+        feedbackSubmitted=b.feedback_submitted,
+        rewardPromoCode=b.reward_promo_code.upper() if b.reward_promo_code else None,
+        canReview=can_review,
+        reviewDeadline=review_deadline,
+        rewardPromoStatus=reward_status,
+        rewardPromoValidUntil=reward_valid_until,
     )
 
 
@@ -211,7 +249,7 @@ class BookingRepository(BaseRepository):
         result = await self.session.scalars(
             select(BookingBase)
             .join(UserBase, BookingBase.user_id == UserBase.id)
-            .where(UserBase.contact == contact.strip())
+            .where(func.lower(UserBase.contact) == normalize_contact(contact))
             .order_by(BookingBase.start_date.desc())
         )
         return result.all()
@@ -294,6 +332,20 @@ class BookingRepository(BaseRepository):
         )
         return overlap is None
 
+    async def assert_guest_may_book(self, tariff: Tariff, check_in: date) -> None:
+        """Raise ValueError if a tariff date rule forbids this guest booking.
+
+        Admin methods must not call it: admins may override the rules. The switch
+        (12-hour rule only) is read only when that rule would apply.
+        """
+        if is_work_tariff_day_blocked(tariff, check_in):
+            raise ValueError(WORK_WEEKDAYS_MESSAGE)
+        if (
+            is_advance_booking_blocked(tariff, check_in, today_minsk())
+            and await PricingRepository(self.session).is_weekend_12h_rule_active()
+        ):
+            raise ValueError(ADVANCE_BLOCKED_MESSAGE)
+
     # ------------------------------------------------------------------
     # Write — create
     # ------------------------------------------------------------------
@@ -338,7 +390,27 @@ class BookingRepository(BaseRepository):
         )
 
         if data.promocodeId:
+            promo = await self.session.scalar(
+                select(PromocodeBase)
+                .where(PromocodeBase.id == data.promocodeId)
+                .with_for_update()
+            )
+            if not promo or not promo.is_active or promo.used_at is not None:
+                raise PromocodeAlreadyUsedError()
+            owner = (
+                await self.session.get(UserBase, promo.user_id)
+                if promo.user_id is not None
+                else None
+            )
+            refusal = personal_promo_refusal(
+                promo, owner.contact if owner else None, data.contact
+            )
+            if refusal:
+                raise PromocodePersonalError(refusal)
             booking.promocode_id = data.promocodeId
+            if promo.is_single_use:
+                promo.is_active = False
+                promo.used_at = datetime.now(timezone.utc)
 
         if data.giftId:
             booking.gift_id = data.giftId
@@ -390,8 +462,10 @@ class BookingRepository(BaseRepository):
             raise ValueError("Бронирование не найдено")
         _assert_can_modify(booking)
 
-        tariff_int = TARIFF_ID_TO_INT[tariff_str]
-        booking.tariff = TariffEnum(tariff_int)
+        new_tariff = TariffEnum(TARIFF_ID_TO_INT[tariff_str])
+        if new_tariff != booking.tariff:
+            await self.assert_guest_may_book(new_tariff, booking.start_date.date())
+        booking.tariff = new_tariff
         booking.price = total_price
         await self.session.commit()
         await self.session.refresh(booking)
@@ -450,6 +524,8 @@ class BookingRepository(BaseRepository):
 
         if new_end <= new_start:
             raise ValueError("Дата выезда должна быть позже даты заезда")
+
+        await self.assert_guest_may_book(booking.tariff, new_start.date())
 
         overlap = await self.session.scalar(
             select(BookingBase).where(
