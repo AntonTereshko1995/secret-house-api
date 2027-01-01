@@ -3,6 +3,10 @@ from datetime import date
 from pydantic import BaseModel, Field, field_validator
 
 
+# Same limit as in the bot; keeps the admin chat message within Telegram's 4096 characters.
+MAX_ANSWER_LENGTH = 1000
+
+
 class ReviewSubmitRequest(BaseModel):
     bookingPublicId: str
 
@@ -13,9 +17,9 @@ class ReviewSubmitRequest(BaseModel):
     ratingLocation: int = Field(ge=1, le=10)
     ratingRecommendation: int = Field(ge=1, le=10)
 
-    likedMost: str
-    improvement: str
-    publicReview: str
+    likedMost: str = Field(max_length=MAX_ANSWER_LENGTH)
+    improvement: str = Field(max_length=MAX_ANSWER_LENGTH)
+    publicReview: str = Field(max_length=MAX_ANSWER_LENGTH)
 
     @field_validator("likedMost", "improvement", "publicReview")
     @classmethod

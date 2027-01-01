@@ -267,7 +267,7 @@ class TelegramService:
             f"9. Публичный отзыв:\n{review.public_review}\n\n"
             f"Промокод: {promo_code}"
         )
-        await self._notify_inform(text)
+        await self._notify_admin(text)
 
     # ------------------------------------------------------------------
     # Low-level: bot HTTP server
@@ -315,6 +315,17 @@ class TelegramService:
         )
         if not ok:
             _log.warning("_notify_inform: bot unavailable, message lost")
+
+    async def _notify_admin(self, text: str) -> None:
+        if not self._bot_base_url:
+            return
+        ok = await self._post_to_bot(
+            f"{self._bot_base_url}/api/notify/admin",
+            json={"text": text},
+            timeout=5,
+        )
+        if not ok:
+            _log.warning("_notify_admin: bot unavailable, message lost")
 
     async def _calendar_post(self, path: str, booking_id: int) -> None:
         if not self._bot_base_url:

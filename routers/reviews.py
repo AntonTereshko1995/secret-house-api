@@ -98,6 +98,8 @@ async def submit_review(
             detail="Некорректный ID бронирования",
         ) from exc
 
+    # Lock before reading: a parallel duplicate waits here and then gets a 409.
+    await review_repo.lock_booking(pub_uuid)
     booking = await booking_repo.get_by_public_id_with_user(pub_uuid)
     if not booking:
         raise HTTPException(

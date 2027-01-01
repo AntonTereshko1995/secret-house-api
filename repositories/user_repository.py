@@ -1,8 +1,13 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.user import UserBase
 from repositories.base import BaseRepository
+
+
+def normalize_contact(contact: str | None) -> str:
+    """Comparable form of a contact: Telegram usernames are case-insensitive."""
+    return (contact or "").strip().lower()
 
 
 class UserRepository(BaseRepository):
@@ -10,8 +15,12 @@ class UserRepository(BaseRepository):
         super().__init__(session)
 
     async def get_user_by_contact(self, contact: str) -> UserBase | None:
+        """Find a user ignoring letter case; an exact match wins over duplicates."""
         return await self.session.scalar(
-            select(UserBase).where(UserBase.contact == contact)
+            select(UserBase)
+            .where(func.lower(UserBase.contact) == normalize_contact(contact))
+            .order_by((UserBase.contact == contact).desc(), UserBase.id)
+            .limit(1)
         )
 
     async def get_or_create_user(

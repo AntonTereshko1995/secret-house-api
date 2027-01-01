@@ -7,8 +7,10 @@ from sqlalchemy.orm import selectinload
 
 from db.models.promocode import PromocodeBase
 from repositories.base import BaseRepository
+from repositories.user_repository import normalize_contact
 from schemas.booking import TARIFF_ID_TO_INT
 from schemas.promocode import PromoAdminRead, PromoCreateRequest
+from services.review_eligibility import today_minsk
 
 PROMOCODE_TYPE_BOOKING_DATES = 1
 PROMOCODE_TYPE_USAGE_PERIOD = 2
@@ -85,11 +87,11 @@ class PromocodeRepository(BaseRepository):
         if is_personal:
             if contact is not None and contact.strip():
                 user_contact = promo.user.contact if promo.user else None
-                if user_contact != contact.strip():
+                if normalize_contact(user_contact) != normalize_contact(contact):
                     return (False, PERSONAL_PROMO_MESSAGE, 0.0, None, False)
             # Contact not provided: still valid by the other rules, flagged personal.
 
-        today = date.today()
+        today = today_minsk()
         tariff_int = TARIFF_ID_TO_INT.get(tariff_str)
 
         # Type 1: booking date must fall within promo period
@@ -196,7 +198,10 @@ class PromocodeRepository(BaseRepository):
         return promo
 
     async def admin_update(self, promo_id: int, data: PromoCreateRequest) -> PromocodeBase:
-        promo = await self.admin_get_by_id(promo_id)
+        # Locked so that a booking cannot spend the code while it is being saved.
+        promo = await self.session.scalar(
+            select(PromocodeBase).where(PromocodeBase.id == promo_id).with_for_update()
+        )
         if not promo:
             raise ValueError("Промокод не найден")
         promo.name = data.name
@@ -205,7 +210,8 @@ class PromocodeRepository(BaseRepository):
         promo.date_to = data.dateTo
         promo.discount_percentage = data.discountPercentage
         promo.applicable_tariffs = data.applicableTariffs
-        promo.is_active = data.isActive
+        # A spent single-use code stays off even if the form was opened before it was used.
+        promo.is_active = data.isActive and promo.used_at is None
         await self.session.commit()
         await self.session.refresh(promo)
         return promo

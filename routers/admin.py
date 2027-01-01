@@ -54,7 +54,7 @@ from schemas.pricing import (
     TariffPriceUpdateRequest,
 )
 from schemas.promocode import PromoAdminRead, PromoCreateRequest
-from services.review_eligibility import today_minsk
+from services.review_eligibility import reward_promo_status, today_minsk
 
 _log = logging.getLogger(__name__)
 
@@ -637,12 +637,7 @@ def _to_admin_review_dto(
 
     reward_status: str | None = None
     if reward_promo is not None:
-        if not reward_promo.is_active:
-            reward_status = "used"
-        elif reward_promo.date_to < today_minsk():
-            reward_status = "expired"
-        else:
-            reward_status = "active"
+        reward_status = reward_promo_status(reward_promo, today_minsk())
 
     return AdminReviewDTO(
         reviewId=r.id,

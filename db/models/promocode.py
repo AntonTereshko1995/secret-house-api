@@ -22,6 +22,10 @@ class PromocodeBase(Base):
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("user.id"), nullable=True
     )
+    # Set once when a single-use code is spent; is_active is also cleared for expired codes
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     user = relationship("UserBase")

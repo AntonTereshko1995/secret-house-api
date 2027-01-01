@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Sequence
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -18,8 +18,12 @@ from repositories.promocode_repository import (
     PromocodeAlreadyUsedError,
     PromocodePersonalError,
 )
-from repositories.user_repository import UserRepository
-from services.review_eligibility import review_eligibility, today_minsk
+from repositories.user_repository import UserRepository, normalize_contact
+from services.review_eligibility import (
+    review_eligibility,
+    reward_promo_status,
+    today_minsk,
+)
 from schemas.admin import (
     AdminBookingDetailResponse,
     AdminStatsDow,
@@ -91,12 +95,7 @@ def _to_booking_detail(
     reward_valid_until: date | None = None
     if reward_promo is not None:
         reward_valid_until = reward_promo.date_to
-        if not reward_promo.is_active:
-            reward_status = "used"
-        elif reward_promo.date_to < today:
-            reward_status = "expired"
-        else:
-            reward_status = "active"
+        reward_status = reward_promo_status(reward_promo, today)
 
     return BookingDetailResponse(
         bookingId=b.id,
@@ -242,7 +241,7 @@ class BookingRepository(BaseRepository):
         result = await self.session.scalars(
             select(BookingBase)
             .join(UserBase, BookingBase.user_id == UserBase.id)
-            .where(UserBase.contact == contact.strip())
+            .where(func.lower(UserBase.contact) == normalize_contact(contact))
             .order_by(BookingBase.start_date.desc())
         )
         return result.all()
@@ -374,13 +373,16 @@ class BookingRepository(BaseRepository):
                 .where(PromocodeBase.id == data.promocodeId)
                 .with_for_update()
             )
-            if not promo or not promo.is_active:
+            if not promo or not promo.is_active or promo.used_at is not None:
                 raise PromocodeAlreadyUsedError()
             if promo.user_id is not None and promo.user_id != user.id:
-                raise PromocodePersonalError()
+                owner = await self.session.get(UserBase, promo.user_id)
+                if normalize_contact(owner.contact) != normalize_contact(data.contact):
+                    raise PromocodePersonalError()
             booking.promocode_id = data.promocodeId
             if promo.is_single_use:
                 promo.is_active = False
+                promo.used_at = datetime.now(timezone.utc)
 
         if data.giftId:
             booking.gift_id = data.giftId

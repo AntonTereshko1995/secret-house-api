@@ -11,7 +11,7 @@ class GuestReviewBase(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     booking_id: Mapped[int] = mapped_column(
-        ForeignKey("booking.id"), nullable=False, unique=True
+        ForeignKey("booking.id", ondelete="CASCADE"), nullable=False, unique=True
     )
 
     rating_expectations: Mapped[int] = mapped_column(SmallInteger, nullable=False)

@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +35,14 @@ class ReviewRepository(BaseRepository):
         self.session.add(review)
         await self.session.flush()
         return review
+
+    async def lock_booking(self, public_id: UUID) -> None:
+        """Serialize review submissions for one booking until the transaction ends."""
+        await self.session.execute(
+            select(BookingBase.id)
+            .where(BookingBase.public_id == public_id)
+            .with_for_update()
+        )
 
     async def get_by_id(self, review_id: int) -> GuestReviewBase | None:
         return await self.session.get(GuestReviewBase, review_id)

@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from db.models.booking import BookingBase
+from db.models.promocode import PromocodeBase
 
 _MINSK_TZ = ZoneInfo("Europe/Minsk")
 
@@ -18,6 +19,19 @@ REVIEW_WINDOW_DAYS = 14
 def today_minsk() -> date:
     """Return the current date in Minsk (Europe/Minsk)."""
     return datetime.now(_MINSK_TZ).date()
+
+
+def reward_promo_status(promo: PromocodeBase, today: date) -> str:
+    """Return ``used``, ``active`` or ``expired`` for a review reward code.
+
+    A code switched off without being used (the bot's daily clean-up, or an
+    admin) is reported as ``expired``: it no longer works, but nobody spent it.
+    """
+    if promo.used_at is not None:
+        return "used"
+    if not promo.is_active or promo.date_to < today:
+        return "expired"
+    return "active"
 
 
 def review_eligibility(
