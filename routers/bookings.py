@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import date, datetime, timedelta
 from typing import Annotated
@@ -33,6 +34,8 @@ from schemas.booking import (
     BookingUpdateResponse,
     BookingUpdateServicesRequest,
     BookingUpdateTariffRequest,
+    MyBookingsResponse,
+    PersonalPromoRead,
 )
 
 _log = logging.getLogger(__name__)
@@ -87,7 +90,7 @@ async def check_availability(body: AvailabilityRequest, session: DbSession):
     return AvailabilityResponse(available=available)
 
 
-@router.get("/my", response_model=list[BookingDetailResponse])
+@router.get("/my", response_model=MyBookingsResponse)
 async def get_my_bookings(
     session: DbSession,
     contact: str = Query(
@@ -96,14 +99,35 @@ async def get_my_bookings(
 ):
     repo = BookingRepository(session)
     bookings = await repo.get_bookings_by_contact(contact)
+
     promo_repo = PromocodeRepository(session)
     reward_promos = await promo_repo.get_by_names(
         [b.reward_promo_code for b in bookings if b.reward_promo_code]
     )
-    return [
-        _to_booking_detail(b, reward_promos.get(b.reward_promo_code))
-        for b in bookings
+    raw_promos = await promo_repo.get_by_contact(contact)
+    personal = [
+        PersonalPromoRead(
+            name=p.name,
+            discountPercentage=p.discount_percentage,
+            dateFrom=p.date_from,
+            dateTo=p.date_to,
+            applicableTariffs=(
+                json.loads(p.applicable_tariffs)
+                if isinstance(p.applicable_tariffs, str)
+                else p.applicable_tariffs
+            ),
+            isActive=p.is_active,
+            assignedContact=p.assigned_contact,
+        )
+        for p in raw_promos
     ]
+    return MyBookingsResponse(
+        bookings=[
+            _to_booking_detail(b, reward_promos.get(b.reward_promo_code))
+            for b in bookings
+        ],
+        personalPromocodes=personal,
+    )
 
 
 @router.get("/{public_id}", response_model=BookingDetailResponse)
