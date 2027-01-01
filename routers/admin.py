@@ -4,7 +4,7 @@ import hmac
 import logging
 import time
 from datetime import date, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -28,6 +28,7 @@ from repositories.booking_repository import (
     BookingRepository,
     _to_admin_booking_detail,
 )
+from repositories.gift_repository import GiftNotFoundError, GiftRepository
 from repositories.pricing_repository import PricingRepository, _to_record
 from repositories.promocode_repository import PromocodeRepository, _to_promo_read
 from repositories.review_repository import ReviewRepository
@@ -47,6 +48,14 @@ from schemas.admin import (
     AdminUpdateTariffRequest,
 )
 from schemas.booking import BookedPeriodResponse
+from schemas.gift import (
+    GiftAdminRead,
+    GiftCreateRequest,
+    GiftDeleteResponse,
+    GiftsPageResponse,
+    GiftUpdateRequest,
+    GiftUsedRequest,
+)
 from schemas.pricing import (
     PricingResponse,
     PricingSettingsUpdateRequest,
@@ -54,6 +63,7 @@ from schemas.pricing import (
     TariffPriceUpdateRequest,
 )
 from schemas.promocode import PromoAdminRead, PromoCreateRequest
+from services.gift_rules import GiftStatus
 from services.review_eligibility import reward_promo_status, today_minsk
 
 _log = logging.getLogger(__name__)
@@ -739,3 +749,94 @@ async def admin_update_review_published(
         body.isPublished,
     )
     return _to_admin_review_dto(review, booking, reward_promo)
+
+
+# ---------------------------------------------------------------------------
+# Gift certificates
+# ---------------------------------------------------------------------------
+
+
+def _gift_http_error(exc: GiftNotFoundError | ValueError) -> HTTPException:
+    if isinstance(exc, GiftNotFoundError):
+        return HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND, detail="Сертификат не найден"
+        )
+    return HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(exc))
+
+
+@router.get("/gifts", response_model=GiftsPageResponse)
+async def admin_list_gifts(
+    _: AdminAuth,
+    session: DbSession,
+    status: GiftStatus | Literal["all"] = Query(default="all"),
+    search: str = Query(default="", max_length=100, description="Code or contact"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+):
+    """Return paginated gift certificates, newest first."""
+    items, total = await GiftRepository(session).admin_list(
+        None if status == "all" else status, search, page, page_size
+    )
+    return GiftsPageResponse(items=items, total=total, page=page, pageSize=page_size)
+
+
+@router.post(
+    "/gifts", response_model=GiftAdminRead, status_code=http_status.HTTP_201_CREATED
+)
+async def admin_create_gift(body: GiftCreateRequest, _: AdminAuth, session: DbSession):
+    """Issue a certificate without a purchase request."""
+    gift = await GiftRepository(session).admin_create(body)
+    _log.info("admin_create_gift id=%s paid=%s", gift.id, body.isPaid)
+    return gift
+
+
+@router.patch("/gifts/{gift_id}", response_model=GiftAdminRead)
+async def admin_update_gift(
+    gift_id: int, body: GiftUpdateRequest, _: AdminAuth, session: DbSession
+):
+    """Full-replace update of an unused certificate."""
+    try:
+        gift = await GiftRepository(session).admin_update(gift_id, body)
+    except (GiftNotFoundError, ValueError) as exc:
+        _log.warning("admin_update_gift failed id=%s: %r", gift_id, exc)
+        raise _gift_http_error(exc) from exc
+    _log.info("admin_update_gift id=%s", gift_id)
+    return gift
+
+
+@router.post("/gifts/{gift_id}/confirm", response_model=GiftAdminRead)
+async def admin_confirm_gift(gift_id: int, _: AdminAuth, session: DbSession):
+    """Mark a certificate as paid: its code starts working."""
+    try:
+        gift = await GiftRepository(session).admin_confirm_payment(gift_id)
+    except GiftNotFoundError as exc:
+        _log.warning("admin_confirm_gift failed id=%s: %r", gift_id, exc)
+        raise _gift_http_error(exc) from exc
+    _log.info("admin_confirm_gift id=%s", gift_id)
+    return gift
+
+
+@router.post("/gifts/{gift_id}/used", response_model=GiftAdminRead)
+async def admin_set_gift_used(
+    gift_id: int, body: GiftUsedRequest, _: AdminAuth, session: DbSession
+):
+    """Mark a certificate as used, or make it usable again."""
+    try:
+        gift = await GiftRepository(session).admin_set_used(gift_id, body.isUsed)
+    except (GiftNotFoundError, ValueError) as exc:
+        _log.warning("admin_set_gift_used failed id=%s: %r", gift_id, exc)
+        raise _gift_http_error(exc) from exc
+    _log.info("admin_set_gift_used id=%s used=%s", gift_id, body.isUsed)
+    return gift
+
+
+@router.delete("/gifts/{gift_id}", response_model=GiftDeleteResponse)
+async def admin_delete_gift(gift_id: int, _: AdminAuth, session: DbSession):
+    """Permanently delete an unpaid certificate."""
+    try:
+        await GiftRepository(session).admin_delete(gift_id)
+    except (GiftNotFoundError, ValueError) as exc:
+        _log.warning("admin_delete_gift failed id=%s: %r", gift_id, exc)
+        raise _gift_http_error(exc) from exc
+    _log.info("admin_delete_gift id=%s", gift_id)
+    return GiftDeleteResponse(giftId=gift_id, message="Сертификат удалён")

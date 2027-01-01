@@ -52,7 +52,7 @@ app.add_middleware(
     allow_origins=settings.origins_list,
     allow_origin_regex=r"http://localhost:\d+",
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
