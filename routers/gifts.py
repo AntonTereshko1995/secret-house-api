@@ -1,7 +1,5 @@
 import logging
-import random
-import string
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Optional
 
 from fastapi import (
@@ -22,15 +20,13 @@ from db.database import get_session
 from db.models.gift import GiftBase
 from db.models.tariff import Tariff
 from dependencies import TelegramDep
+from services.gift_rules import default_expiry, generate_gift_code
 
 _log = logging.getLogger(__name__)
 
 router = APIRouter()
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
-
-GIFT_CODE_LENGTH = 15
-GIFT_VALIDITY_MONTHS = 6
 
 TARIFF_INT_TO_STR: dict[int, str] = {
     0: "12h-standard",
@@ -52,10 +48,6 @@ TARIFF_STR_TO_ENUM: dict[str, Tariff] = {
     "incognito-work": Tariff.INCOGNITA_WORKER,
     "daily-couple": Tariff.DAY_FOR_COUPLE,
 }
-
-
-def _generate_code() -> str:
-    return "".join(random.choices(string.ascii_uppercase, k=GIFT_CODE_LENGTH))
 
 
 class GiftValidateResponse(BaseModel):
@@ -102,8 +94,8 @@ async def purchase_gift(
 
     _log.info("gift_purchase contact=%s tariff=%s price=%s", contact, tariff, price)
 
-    code = _generate_code()
-    date_expired = datetime.now() + timedelta(days=GIFT_VALIDITY_MONTHS * 30)
+    code = generate_gift_code()
+    date_expired = default_expiry(datetime.now())
 
     gift = GiftBase(
         buyer_contact=contact,
